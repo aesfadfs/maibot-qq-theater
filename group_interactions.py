@@ -14,9 +14,9 @@ import re
 import tempfile
 from urllib.request import urlopen
 
+from .qq_backend import connection_scope, qq_api
 
 LOG = logging.getLogger(__name__)
-ADAPTER = "maibot-team.snowluma-adapter.adapter.napcat"
 QQ_ID = re.compile(r"[1-9][0-9]{4,11}")
 MESSAGE_ID = re.compile(r"-?[1-9][0-9]*")
 FACES = {"赞": 76, "👍": 76, "笑哭": 182, "😂": 182, "微笑": 14, "😊": 14,
@@ -140,20 +140,20 @@ class GroupInteractions:
         return self.plugin.ctx.paths.data_dir / "repeater-profile.json"
 
     async def api(self, name, **kwargs):
-        return await self.plugin.ctx.api.call(f"{ADAPTER}.{name}", **kwargs)
+        return await qq_api(self.plugin, name, **kwargs)
 
     async def action(self, name, **kwargs):
         result = await self.api(name, **kwargs)
         if not isinstance(result, dict) or result.get("status") != "ok" or result.get("retcode", 0) != 0:
             detail = (result.get("error") or result.get("wording") or result.get("message")) if isinstance(result, dict) else None
             detail = re.sub(r"base64://\S+", "<图片>", str(detail or ""))[:200]
-            raise RuntimeError(f"SnowLuma 未确认 {name} {detail}".rstrip())
+            raise RuntimeError(f"QQ 适配器未确认 {name} {detail}".rstrip())
         return result
 
     async def login(self, bot):
         result = await self.api("system.get_login_info")
         if not isinstance(result, dict) or str(result.get("user_id")) != bot:
-            raise RuntimeError("SnowLuma 登录账号与本次操作不符")
+            raise RuntimeError("QQ 适配器登录账号与本次操作不符")
         return result
 
     async def member(self, group, user):
@@ -307,37 +307,41 @@ class GroupInteractions:
     async def run(self):
         while self.jobs:
             kind, args = self.jobs.popleft()
-            try:
-                if kind == "notice":
-                    await self.notice(*args)
-                elif kind == "reaction":
-                    bot, group, stream, msg, face, add = args
-                    await self.login(bot)
-                    await self.react(group, msg, face, add)
-                elif args[0] is self.session:
-                    if kind == "restore":
-                        await self.restore(args[0])
-                    elif not args[0].stopping:
-                        if kind == "start":
-                            await self.start(*args)
-                        else:
-                            await self.echo(*args)
-            except Exception as exc:
-                LOG.exception("QQ 群互动操作失败：%s", kind)
-                if kind == "reaction":
-                    await self.notice(args[0], args[1], f"贴表情失败：{exc}")
-                elif kind in ("start", "echo"):
-                    s = args[0]
-                    s.stopping = True
-                    self.enqueue("restore", s)
-                    await self.notice(s.bot, s.group, f"复读机已停止，正在检查原资料。原因：{exc}")
-                elif kind == "restore":
-                    s = args[0]
-                    if self.retry is None and not self.closing:
-                        self.retry = asyncio.get_running_loop().call_later(60, self.retry_restore, s)
-                    if not s.recovery_notice_sent and not self.closing:
-                        s.recovery_notice_sent = True
-                        await self.notice(s.bot, s.group, "原资料尚未完全恢复，备份已保留；可用 /复读机 关闭 重试。")
+            with connection_scope(self.plugin):
+                await self.run_job(kind, args)
+
+    async def run_job(self, kind, args):
+        try:
+            if kind == "notice":
+                await self.notice(*args)
+            elif kind == "reaction":
+                bot, group, stream, msg, face, add = args
+                await self.login(bot)
+                await self.react(group, msg, face, add)
+            elif args[0] is self.session:
+                if kind == "restore":
+                    await self.restore(args[0])
+                elif not args[0].stopping:
+                    if kind == "start":
+                        await self.start(*args)
+                    else:
+                        await self.echo(*args)
+        except Exception as exc:
+            LOG.exception("QQ 群互动操作失败：%s", kind)
+            if kind == "reaction":
+                await self.notice(args[0], args[1], f"贴表情失败：{exc}")
+            elif kind in ("start", "echo"):
+                s = args[0]
+                s.stopping = True
+                self.enqueue("restore", s)
+                await self.notice(s.bot, s.group, f"复读机已停止，正在检查原资料。原因：{exc}")
+            elif kind == "restore":
+                s = args[0]
+                if self.retry is None and not self.closing:
+                    self.retry = asyncio.get_running_loop().call_later(60, self.retry_restore, s)
+                if not s.recovery_notice_sent and not self.closing:
+                    s.recovery_notice_sent = True
+                    await self.notice(s.bot, s.group, "原资料尚未完全恢复，备份已保留；可用 /复读机 关闭 重试。")
 
     def retry_restore(self, s):
         self.retry = None

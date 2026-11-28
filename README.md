@@ -2,7 +2,7 @@
 
 在 QQ 群聊或与麦麦的私聊里编排图文对话。麦麦把它发回当前会话，收件人可以点开一张原生合并转发卡片，逐条查看指定说话人的台词和图片。
 
-适用于 **MaiBot 1.3.14 + SnowLuma**，也支持在群消息下面贴表情，以及由管理员开启单人或全群复读。[下载插件 ZIP](https://github.com/aesfadfs/maibot-qq-theater/releases/latest)
+适用于 **MaiBot 1.3.8–1.3.19、1.4.0–1.4.8**，可接 SnowLuma、NapCatQQ 或支持相应扩展的 OneBot v11 正向 HTTP 接口。麦麦可以给群消息贴表情，管理员也可以开启单人或全群复读。[下载插件 ZIP](https://github.com/aesfadfs/maibot-qq-theater/releases/latest)
 
 ## KenAPI · 超低价不降智 GPT
 
@@ -10,11 +10,35 @@
 
 ## 安装
 
-1. 从 GitHub Releases 下载 `maibot-qq-theater-v1.4.1.zip`，解压到 **MaiBot 主程序的 `plugins` 目录**。解压后应能看到 `plugins/qq_dialogue_forward/_manifest.json` 和同级的 `plugin.py`。
+1. 从 GitHub Releases 下载以 `maibot-qq-theater-v` 开头的安装 ZIP，解压到 **MaiBot 主程序的 `plugins` 目录**。解压后应能看到 `plugins/qq_dialogue_forward/_manifest.json` 和同级的 `plugin.py`。
 2. 重启 MaiBot，在 WebUI 插件列表确认「麦麦小剧场」已启用。插件沿用麦麦已有的 QQ 连接，无需另填端口或令牌。
 3. 在与麦麦的 QQ 私聊中发送 `/模拟转发`，麦麦会回复用法。`/假消息` 是同一条命令的别名。
 
-从旧版「QQ 模拟转发」升级时，将本包解压到原来的 `plugins` 目录并重启。麦麦会沿用已有设置，新安装会自动生成配置。若升级时遇到「配置文件缺少版本号」，请在原配置的 `[plugin]` 节补上 `config_version = "1.4.0"`。包内的 `config.example.toml` 可作参考。
+覆盖原插件目录后重启即可升级。麦麦会迁移原来的黑白名单、说话人保护和复读机管理员设置。安装包仅附带 `config.example.toml`。若很早的旧配置提示缺少版本号，在原配置的 `[plugin]` 节补上 `config_version = "1.5.0"`。
+
+## 选择 QQ 接口
+
+在 **WebUI → 麦麦小剧场 → 设置 → QQ 接口** 选择连接方式。
+
+| 模式 | 适用情况 |
+| --- | --- |
+| `auto`（默认） | 已有一个 QQ 适配器时直接使用。插件按公共 API 名查询；合并转发沿用当前聊天流的发送路由。 |
+| `snowluma` | 指定麦麦官方 SnowLuma／OneBot 统一适配器。该适配器可连接 SnowLuma 或 NapCatQQ，在适配器自身的设置里选择对应客户端。 |
+| `napcat` | 指定独立的 `maibot-team.napcat-adapter`。该适配器 v1.4.1 的宿主范围止于 1.3.x。MaiBot 1.4.x 接 NapCatQQ 可使用适配当前宿主的统一适配器。 |
+| `onebot_http` | 让插件通过正向 HTTP 调用 QQ 动作。麦麦仍须有正常的 QQ 入站连接；HTTP 服务须登录同一账号。 |
+
+HTTP 配置示例：
+
+```toml
+[connection]
+mode = "onebot_http"
+http_url = "http://127.0.0.1:3000"
+token_env = "MAIBOT_THEATER_ONEBOT_TOKEN"
+```
+
+端口填 NapCat 或其他协议端实际启用的 HTTP 服务端口。如果服务配置了 Access Token，把令牌设为麦麦进程的上述环境变量，再重启。容器部署时填麦麦容器可访问的服务地址。群／私聊卡片在发送前会核对 HTTP 登录账号和宿主会话的账号，未取得发送回执时请先查看聊天记录。
+
+合并转发需要 `send_group_forward_msg`／`send_private_forward_msg`，表情回应需要 `set_msg_emoji_like`，换资料复读还需要 `set_qq_avatar`、`set_group_card` 和 `forward_group_single_msg`。这些功能取决于协议端的扩展。统一适配器的纯 `onebot_v11` 模式会限制厂商扩展，使用 SnowLuma 或 NapCatQQ 时应选择对应的协议模式。
 
 ## 给一条群消息贴表情
 
@@ -61,7 +85,7 @@ admin_qq = ["12345678"]
 
 手动命令支持普通图片和图片型表情包。LLM 取图支持麦麦上下文可读取的普通图片及工具图片。原图缺失、序号越界或超过传输上限时，整张卡片停止发送。语音、视频和文件附件尚未接入。
 
-适配目标为 MaiBot 1.3.14，联调使用它锁定的插件 SDK 2.16.0 和官方 SnowLuma 适配器 1.1.9。此包供本地安装，未发布到插件市场。
+本版覆盖上述 21 个 MaiBot 正式发行版本，按对应 SDK 做本地回归。真实 QQ 账号的投递、客户端呈现和资料修改仍取决于所用协议端及 QQ 服务。
 
 ## 黑白名单和说话人保护
 
@@ -87,7 +111,7 @@ protected_names = ["小林"]
 
 任意一条台词命中保护名单，整张卡片都不会发送。只设置说话人保护时，群聊自动接梗照常运行。
 
-启用发起人白名单或填写黑名单后，私聊自动调用会核对会话对方。MaiBot 1.3.14 的群聊模型调用没有可靠的个人发起人标识，插件会向 SnowLuma 查询当前群成员。除机器人自身外，全员都有权限时才允许自动发送；群里权限不同时，有权限的成员可以照常发送 `/模拟转发` 或 `/假消息`。
+启用发起人白名单或填写黑名单后，私聊自动调用会核对会话对方。群聊模型调用可能缺少可靠的个人发起人标识，插件会通过当前 QQ 接口查询群成员。除机器人自身外，全员都有权限时才允许自动发送；群里权限不同时，有权限的成员可以照常发送 `/模拟转发` 或 `/假消息`。
 
 ## 让麦麦自己接梗
 
@@ -126,10 +150,10 @@ protected_names = ["小林"]
 
 - 写 `QQ号[昵称]` 可以指定这条台词的显示名。同一号码可出现多次，卡片保留输入顺序。
 - 单写 `QQ号 台词` 也可以。插件会尝试读取群名片或 QQ 昵称，查不到时显示号码。群内支持 `/模拟转发 小林：我到了 | 麦麦：等我`，会按群名片或昵称匹配。命令里的「对方」指发命令的用户。
-- 整条命令通过格式与权限检查后才会发送卡片。若收到“未收到合并转发的成功回执”，请先看当前聊天中有没有卡片，再查看 SnowLuma 日志。
+- 整条命令通过格式与权限检查后才会发送卡片。若收到“未收到合并转发的成功回执”，请先看当前聊天中有没有卡片，再查看 QQ 适配器日志。
 
 ## 版本依据
 
-[MaiBot 1.3.14](https://github.com/Mai-with-u/MaiBot/tree/v1.3.14) · [SnowLuma 适配器 1.1.9](https://github.com/Mai-with-u/MaiBot-SnowLuma-Adapter/tree/ab751ae5c11f501e0158e33cacc321b33e34ef0c)
+[MaiBot 发布版本](https://github.com/Mai-with-u/MaiBot/releases) · [统一 QQ 适配器](https://github.com/Mai-with-u/MaiBot-SnowLuma-Adapter) · [独立 NapCat 适配器](https://github.com/Mai-with-u/MaiBot-Napcat-Adapter/tree/v1.4.1)
 
 本项目按 MIT 许可证开源。[许可证全文](LICENSE)

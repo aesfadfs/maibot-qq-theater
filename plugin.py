@@ -16,13 +16,13 @@ from .pictures import (
     fill_tool_pictures, pictures_in,
 )
 from .group_interactions import GroupInteractions
+from .qq_backend import ConnectionSettings, connection, forward_messages, post_action, qq_api, use_current_connection, verified_stream
 
 COMMAND = re.compile(r"^\s*/(?:模拟转发|假消息)(?=\s|$)\s*(?P<body>[\s\S]*)$")
 SPEAKER = re.compile(
     r"@?(?P<qq>[1-9][0-9]{4,11})(?:\[(?P<name>[^\]\r\n]+)\])?"
     r"(?:[ \t]*[:：][ \t]*|[ \t]+|(?=\x00))(?P<line>.+)"
 )
-ADAPTER = "maibot-team.snowluma-adapter.adapter.napcat"
 QQ = re.compile(r"[1-9][0-9]{4,11}")
 NAMED_LINE = re.compile(r"(?P<speaker>[^：:\n]+?)\s*[:：]\s*(?P<line>.+)")
 HELP = (
@@ -139,7 +139,7 @@ def speaker_from_quote(messages: list, quote: str) -> tuple[str, str]:
 
 class PluginSettings(PluginConfigBase):
     enabled: bool = Field(default=True, description="启用麦麦小剧场")
-    config_version: str = Field(default="1.4.0", description="配置格式版本")
+    config_version: str = Field(default="1.5.0", description="配置格式版本")
 
 
 class ForwardPermissionError(ValueError):
@@ -211,6 +211,7 @@ class Settings(PluginConfigBase):
     plugin: PluginSettings = Field(default_factory=PluginSettings)
     access: AccessSettings = Field(default_factory=AccessSettings)
     repeater: RepeaterSettings = Field(default_factory=RepeaterSettings)
+    connection: ConnectionSettings = Field(default_factory=ConnectionSettings)
 
 
 class DialogueForwardPlugin(MaiBotPlugin):
@@ -238,7 +239,7 @@ class DialogueForwardPlugin(MaiBotPlugin):
             return {"action": "abort"}
 
     @Tool(
-        "react_to_qq_message", platforms="qq", visibility="visible",
+        "react_to_qq_message", platforms=["qq"], visibility="visible",
         description="在当前 QQ 群中给具体一条消息贴原生表情回应，如点赞、笑哭或捂脸。目标可以是文字或图片消息。",
         parameters={
             "type": "object", "additionalProperties": False, "required": ["message_id", "emoji"],
@@ -249,6 +250,7 @@ class DialogueForwardPlugin(MaiBotPlugin):
             },
         },
     )
+    @use_current_connection
     async def react_to_message(self, message_id="", emoji="", remove=False, platform="", stream_id="", group_id="", **kwargs):
         if platform != "qq" or not stream_id or not group_id or type(remove) is not bool:
             return {"success": False, "error": "需要有效的 QQ 群会话和表情操作。"}
@@ -257,6 +259,10 @@ class DialogueForwardPlugin(MaiBotPlugin):
             return {"success": False, "error": "本群复读中。", "stop_after_execution": True}
         mid = str(message_id).strip()
         try:
+            if connection(self).mode != "auto":
+                stream = await verified_stream(self, stream_id)
+                if str(stream.get("group_id") or "") != str(group_id):
+                    raise ValueError("目标群与当前会话不符。")
             if re.fullmatch(r"m[a-z2-7]{6}", mid):
                 recent = await self.ctx.message.get_recent(stream_id, limit=80)
                 ids = set()
@@ -289,13 +295,13 @@ class DialogueForwardPlugin(MaiBotPlugin):
         try:
             async with asyncio.timeout(3):
                 if group_id:
-                    result = await self.ctx.api.call(
-                        f"{ADAPTER}.group.get_group_member_info",
+                    result = await qq_api(
+                        self, "group.get_group_member_info",
                         group_id=group_id, user_id=qq, no_cache=False,
                     )
                     if isinstance(result, dict) and (name := result.get("card") or result.get("nickname")):
                         return str(name)
-                result = await self.ctx.api.call(f"{ADAPTER}.account.get_stranger_info", user_id=qq)
+                result = await qq_api(self, "account.get_stranger_info", user_id=qq)
                 if isinstance(result, dict) and result.get("nickname"):
                     return str(result["nickname"])
         except Exception:
@@ -321,14 +327,14 @@ class DialogueForwardPlugin(MaiBotPlugin):
             elif speaker == "麦麦":
                 qq = bot_id
                 if not QQ.fullmatch(qq):
-                    login = await self.ctx.api.call(f"{ADAPTER}.system.get_login_info")
+                    login = await qq_api(self, "system.get_login_info")
                     if isinstance(login, dict):
                         qq, name = str(login.get("user_id") or ""), login.get("nickname") or ""
                 if not QQ.fullmatch(qq):
                     raise ValueError("未能识别麦麦登录的 QQ 号，请检查 SnowLuma 连接。")
             elif group_id:
                 if members is None:
-                    members = await self.ctx.api.call(f"{ADAPTER}.group.get_group_member_list", group_id=group_id)
+                    members = await qq_api(self, "group.get_group_member_list", group_id=group_id)
                     if not isinstance(members, list):
                         raise ValueError("读取当前群的成员列表失败，请改用原生 @ 或 QQ 号。")
                 qq, name = member_for_name(speaker, members)
@@ -373,7 +379,7 @@ class DialogueForwardPlugin(MaiBotPlugin):
 
         # 1.3.14 的群工具调用没有可靠的个人发起人。所有群成员均有权使用时，
         # 无需认定某一位成员为发起人；混合权限的群改走有真实发送者的命令入口。
-        roster = await self.ctx.api.call(f"{ADAPTER}.group.get_group_member_list", group_id=group_id, no_cache=True)
+        roster = await qq_api(self, "group.get_group_member_list", group_id=group_id, no_cache=True)
         if not isinstance(roster, list) or not roster:
             raise ForwardPermissionError("无法核实群成员权限。请由有权限的群友发送 /模拟转发 命令。")
         bot_id = str(stream.get("account_id") or "")
@@ -392,6 +398,27 @@ class DialogueForwardPlugin(MaiBotPlugin):
         )
         if payload_size > MAX_MEDIA_PAYLOAD:
             raise ValueError("这张卡片超过麦麦插件传输大小限制，请缩小图片或分成多张卡片。")
+        settings = connection(self)
+        if settings != self.config.connection:
+            raise ForwardPermissionError("QQ 接口设置已更新，请重新发起。")
+        if settings.mode == "onebot_http":
+            stream = await verified_stream(self, stream_id)
+            group = stream.get("group_id")
+            target = str(group or stream.get("user_id") or "")
+            if not QQ.fullmatch(target):
+                raise ValueError("无法确定当前 QQ 会话的目标号码。")
+            if settings != self.config.connection or access != self.config.access:
+                raise ForwardPermissionError("接口或权限设置已更新，请重新发起。")
+            action = "send_group_forward_msg" if group else "send_private_forward_msg"
+            params = {"group_id" if group else "user_id": int(target), "messages": forward_messages(nodes)}
+            try:
+                result = await asyncio.to_thread(post_action, settings, action, params)
+                data = result.get("data")
+                if not isinstance(data, dict) or not data.get("message_id"):
+                    raise RuntimeError("OneBot 已受理请求，但没有返回消息 ID")
+                return True
+            except RuntimeError as exc:
+                raise ValueError(str(exc) + "。请先查看聊天记录，再决定是否重发。") from exc
         try:
             return bool(await self.ctx.send.forward(nodes, stream_id))
         except Exception:
@@ -406,7 +433,7 @@ class DialogueForwardPlugin(MaiBotPlugin):
             "再调用这个工具发一张里头写着「我才不喜欢你呢」的卡片。类似的玩笑也可以自由发挥。"
             "用对方当下真实说过的话定位账号，自编的台词写在 lines 里。"
         ),
-        platforms="qq", visibility="visible",
+        platforms=["qq"], visibility="visible",
         parameters={
             "type": "object", "additionalProperties": False, "required": ["lines"],
             "properties": {
@@ -435,6 +462,7 @@ class DialogueForwardPlugin(MaiBotPlugin):
             },
         },
     )
+    @use_current_connection
     async def playful_forward(self, lines=None, anchor_text="", stream_id="", platform="", group_id="", user_id="", **kwargs):
         if platform != "qq" or not stream_id:
             return {"success": False, "error": "需要当前 QQ 会话。"}
@@ -508,6 +536,7 @@ class DialogueForwardPlugin(MaiBotPlugin):
         return {"success": True, "content": "玩笑卡片已发送到当前 QQ 会话。", "stop_after_execution": True}
 
     @Command("dialogue_forward", description="按指定说话人发送 QQ 合并转发", pattern=COMMAND.pattern)
+    @use_current_connection
     async def forward_dialogue(
         self, stream_id: str = "", platform: str = "", group_id: str = "",
         message: dict | None = None, text: str = "", user_id: str = "", **kwargs,
@@ -547,7 +576,7 @@ class DialogueForwardPlugin(MaiBotPlugin):
             return False, error, True
         if sent:
             return True, None, True
-        error = "未收到合并转发的成功回执。请先查看当前会话，再检查 SnowLuma 的连接和发送日志。"
+        error = "未收到合并转发的成功回执。请先查看当前会话，再检查 QQ 适配器的连接和发送日志。"
         await self.ctx.send.text(error, stream_id)
         return False, error, True
 

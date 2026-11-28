@@ -1,6 +1,6 @@
 [plugin]
 enabled = true
-config_version = "1.4.0"
+config_version = "1.5.0"
 
 [access]
 whitelist_enabled = false
@@ -13,3 +13,8 @@ protected_names = []
 admin_qq = []
 avatar_shared_dir = ""
 avatar_peer_dir = ""
+
+[connection]
+mode = "auto"
+http_url = "http://127.0.0.1:3000"
+token_env = "MAIBOT_THEATER_ONEBOT_TOKEN"
