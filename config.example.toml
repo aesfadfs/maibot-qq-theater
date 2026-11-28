@@ -1,0 +1,15 @@
+[plugin]
+enabled = true
+config_version = "1.4.0"
+
+[access]
+whitelist_enabled = false
+whitelist = []
+blacklist = []
+protected_users = []
+protected_names = []
+
+[repeater]
+admin_qq = []
+avatar_shared_dir = ""
+avatar_peer_dir = ""
